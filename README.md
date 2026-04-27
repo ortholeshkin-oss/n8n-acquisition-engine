@@ -4,7 +4,7 @@ A complete sales automation system built on n8n. Eight coordinated workflows, on
 
 Drop a list of company URLs in. Get back enriched leads, personalized outreach drafts in your Gmail, classified replies in Slack, calendar invites for the prospects who say yes, and a weekly executive report on what worked. All for about $5-15 per month in API costs.
 
-> **Status:** v0.1 — Workflow 1 (Discovery) is fully working and tested. Workflows 2-8 ship as functional skeletons with the architecture wired up (real triggers, real Postgres queries, placeholder LLM prompts) — flesh out the LLM logic and credentials per `docs/setup.md`. Open source, MIT license. Custom adaptations for specific CRMs and stacks available [on Fiverr](https://fiverr.com/alexkinis).
+> **Status:** v0.1 — Workflow 1 (Discovery) is fully working and tested. Workflows 2-8 ship as functional skeletons with the architecture wired up (real triggers, real Postgres queries, placeholder LLM prompts) — flesh out the LLM logic and credentials per `docs/setup.md`. Source-available under PolyForm Noncommercial 1.0.0. Free for personal, educational, research, and noncommercial organisational use. **Commercial use requires a paid license** — [contact me on Fiverr](https://fiverr.com/alexkinis) for licensing or a custom adaptation.
 
 ---
 
@@ -84,7 +84,7 @@ n8n-acquisition-engine/
 │   ├── walkthrough.mp4             # 5-minute video tour
 │   ├── architecture-diagram.png
 │   └── screenshots/
-├── LICENSE                         # MIT
+├── LICENSE                         # PolyForm Noncommercial 1.0.0
 └── .gitignore
 ```
 
@@ -180,7 +180,15 @@ Or browse my other 10 production n8n workflows: [n8n-automation-portfolio](https
 
 ## License
 
-MIT. Fork it, ship it, sell it. Just don't claim you wrote it.
+**[PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0)** — source-available, not open-source-as-OSI-defines-it.
+
+**Free for:** personal use, education, research, hobby projects, and noncommercial organisations (charities, schools, public health, government).
+
+**Requires a paid license for:** running this in production at a for-profit company, reselling adaptations, building it into a paid SaaS, or any other commercial purpose.
+
+**Why not MIT?** I built this as part of my freelance practice. The free tier covers everyone learning or experimenting. Commercial users get something that's already production-tested and skip 30-40 hours of build time — that's worth the license fee.
+
+**Get a commercial license:** [DM me on Fiverr](https://fiverr.com/alexkinis). Pricing is the same as a custom adaptation ($1,500-3,000) and includes the right to use this in your business.
 
 ---
 
