@@ -1,0 +1,94 @@
+{
+  "name": "AE-05 Reply Classifier",
+  "nodes": [
+    {
+      "id": "note",
+      "name": "STUB",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [200, 60],
+      "parameters": {
+        "content": "## STUB — Workflow 5 (v0.2 milestone)\n\nWatches Gmail label `Outbound-Replies`, classifies each reply via DeepSeek.\n\n**Spec:** ARCHITECTURE.md → Workflow 5\n\nClassifications: interested / objection / not_interested / out_of_office / spam / auto_reply / wrong_person\n\nConfidence < 0.7 → human review via Telegram.",
+        "height": 240,
+        "width": 540
+      }
+    },
+    {
+      "id": "trigger",
+      "name": "Gmail Trigger (label: Outbound-Replies)",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 380],
+      "parameters": {
+        "pollTimes": { "item": [{ "mode": "everyMinute" }] },
+        "filters": {
+          "labelIds": ["Label_Outbound-Replies"]
+        }
+      },
+      "notes": "TODO: replace label ID with your real Gmail label ID."
+    },
+    {
+      "id": "match",
+      "name": "Match to Lead",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [460, 380],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id FROM leads WHERE contact_emails @> to_jsonb($1::text) LIMIT 1;"
+      }
+    },
+    {
+      "id": "classify",
+      "name": "DeepSeek Classifier (TODO)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [680, 380],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.deepseek.com/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"deepseek-chat\",\n  \"response_format\": {\"type\": \"json_object\"},\n  \"messages\": [\n    {\"role\": \"system\", \"content\": \"Classify this email reply. Output JSON: {classification, confidence, objection_type, availability_hints, summary}. Classification: interested|objection|not_interested|out_of_office|spam|auto_reply|wrong_person.\"},\n    {\"role\": \"user\", \"content\": \"{{ $json.subject }}\\n\\n{{ $json.text }}\"}\n  ]\n}"
+      }
+    },
+    {
+      "id": "insert_conv",
+      "name": "Insert Conversation",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [900, 380],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO conversations (lead_id, from_email, subject, body_text, classification, confidence, summary, gmail_msg_id)\nVALUES ($1, $2, $3, $4, $5, $6, $7, $8)\nON CONFLICT (gmail_msg_id) DO NOTHING;"
+      }
+    },
+    {
+      "id": "route",
+      "name": "Route by Classification (TODO)",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [1120, 380],
+      "parameters": {
+        "rules": {
+          "values": [
+            { "conditions": { "combinator": "and", "conditions": [{ "leftValue": "={{ $json.classification }}", "rightValue": "interested", "operator": { "type": "string", "operation": "equals" } }] }, "renameOutput": false }
+          ]
+        }
+      },
+      "notes": "TODO: add routes for objection, not_interested, out_of_office, spam, auto_reply, wrong_person, unclassified."
+    }
+  ],
+  "connections": {
+    "Gmail Trigger (label: Outbound-Replies)": { "main": [[{ "node": "Match to Lead", "type": "main", "index": 0 }]] },
+    "Match to Lead": { "main": [[{ "node": "DeepSeek Classifier (TODO)", "type": "main", "index": 0 }]] },
+    "DeepSeek Classifier (TODO)": { "main": [[{ "node": "Insert Conversation", "type": "main", "index": 0 }]] },
+    "Insert Conversation": { "main": [[{ "node": "Route by Classification (TODO)", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {},
+  "staticData": null,
+  "meta": { "templateCreatedBy": "AI Acquisition Engine" }
+}

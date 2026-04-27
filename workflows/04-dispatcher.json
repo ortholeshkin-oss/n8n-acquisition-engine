@@ -1,0 +1,99 @@
+{
+  "name": "AE-04 Multi-Channel Dispatcher",
+  "nodes": [
+    {
+      "id": "note",
+      "name": "STUB",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [200, 60],
+      "parameters": {
+        "content": "## STUB — Workflow 4 (v0.2 milestone)\n\nCreates Gmail drafts (NEVER auto-sends) for personalized leads. Rate-limited to 20/day per sending account.\n\n**Spec:** ARCHITECTURE.md → Workflow 4\n\nKey safety rule: only Gmail **drafts**, never **send**. Owner approves via Telegram bot.",
+        "height": 220,
+        "width": 540
+      }
+    },
+    {
+      "id": "trigger",
+      "name": "Schedule (hourly business hours)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 360],
+      "parameters": {
+        "rule": { "interval": [{ "field": "cronExpression", "expression": "0 9-18 * * 1-5" }] }
+      }
+    },
+    {
+      "id": "quota",
+      "name": "Check Daily Quota",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [460, 360],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  20 - COUNT(*) AS slots_remaining\nFROM outreach_log\nWHERE channel='email' AND sent_at::date = CURRENT_DATE;"
+      }
+    },
+    {
+      "id": "fetch",
+      "name": "Fetch Personalized Leads",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [680, 360],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT l.*, s.email_1_subject, s.email_1_body\nFROM leads l\nJOIN outreach_sequences s ON s.lead_id = l.id\nWHERE l.status = 'personalized'\n  AND jsonb_array_length(l.contact_emails) > 0\nORDER BY l.fit_score DESC\nLIMIT $1;"
+      }
+    },
+    {
+      "id": "draft",
+      "name": "Create Gmail Draft (TODO)",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [900, 360],
+      "parameters": {
+        "resource": "draft",
+        "operation": "create",
+        "subject": "={{ $json.email_1_subject }}",
+        "message": "={{ $json.email_1_body }}",
+        "options": {
+          "sendTo": "={{ $json.contact_emails[0] }}"
+        }
+      },
+      "notes": "Creates Gmail draft. Never sends. Owner approves via Telegram /approve <id>."
+    },
+    {
+      "id": "log",
+      "name": "Log to outreach_log",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [1120, 360],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO outreach_log (lead_id, channel, step, status, sent_to, gmail_draft_id)\nVALUES ($1, 'email', 1, 'awaiting_approval', $2, $3)\nRETURNING id;"
+      }
+    },
+    {
+      "id": "update",
+      "name": "Mark sent (queued)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [1340, 360],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE leads SET status = 'sent' WHERE id = $1;"
+      }
+    }
+  ],
+  "connections": {
+    "Schedule (hourly business hours)": { "main": [[{ "node": "Check Daily Quota", "type": "main", "index": 0 }]] },
+    "Check Daily Quota": { "main": [[{ "node": "Fetch Personalized Leads", "type": "main", "index": 0 }]] },
+    "Fetch Personalized Leads": { "main": [[{ "node": "Create Gmail Draft (TODO)", "type": "main", "index": 0 }]] },
+    "Create Gmail Draft (TODO)": { "main": [[{ "node": "Log to outreach_log", "type": "main", "index": 0 }]] },
+    "Log to outreach_log": { "main": [[{ "node": "Mark sent (queued)", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {},
+  "staticData": null,
+  "meta": { "templateCreatedBy": "AI Acquisition Engine" }
+}

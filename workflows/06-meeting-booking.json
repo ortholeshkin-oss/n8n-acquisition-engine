@@ -1,0 +1,107 @@
+{
+  "name": "AE-06 Meeting Booking Agent",
+  "nodes": [
+    {
+      "id": "note",
+      "name": "STUB",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [200, 60],
+      "parameters": {
+        "content": "## STUB — Workflow 6 (v0.2 milestone)\n\nFor 'interested' replies: pulls calendar, drafts a reply with 3 timeslots in prospect timezone, owner approves via Telegram.\n\n**Spec:** ARCHITECTURE.md → Workflow 6\n\nKey: detect prospect timezone from email signature → IP geolocation fallback → owner default.",
+        "height": 240,
+        "width": 540
+      }
+    },
+    {
+      "id": "trigger",
+      "name": "Schedule (every 2 min)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 380],
+      "parameters": {
+        "rule": { "interval": [{ "field": "minutes", "minutesInterval": 2 }] }
+      }
+    },
+    {
+      "id": "find",
+      "name": "Find Interested Replies Without Meetings",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [460, 380],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT c.*, l.company_name, l.fit_score\nFROM conversations c\nJOIN leads l ON l.id = c.lead_id\nLEFT JOIN meetings m ON m.conversation_id = c.id\nWHERE c.classification = 'interested'\n  AND m.id IS NULL\nLIMIT 5;"
+      }
+    },
+    {
+      "id": "tz",
+      "name": "Detect Timezone (TODO)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 380],
+      "parameters": {
+        "language": "javaScript",
+        "jsCode": "// TODO: regex prospect's timezone from email signature\n// Patterns: /\\b(EST|PST|CST|MST|GMT|UTC|CET|EET)\\b/i\n// Fallback: extract from availability_hints in conversation row\n// Final fallback: owner_preferences.preferred_timezone\nreturn $input.all().map(item => ({\n  json: { ...item.json, detected_tz: 'America/New_York' }\n}));"
+      }
+    },
+    {
+      "id": "calendar",
+      "name": "Google Calendar — Get Free Slots",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [900, 380],
+      "parameters": {
+        "operation": "getAll",
+        "calendar": "primary",
+        "options": { "singleEvents": true }
+      }
+    },
+    {
+      "id": "draft_reply",
+      "name": "Draft Reply with 3 Slots (TODO)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 380],
+      "parameters": {
+        "language": "javaScript",
+        "jsCode": "// TODO: call DeepSeek to draft a reply with 3 timeslots in prospect's tz\n// Then create a Gmail draft replying to the original thread (use In-Reply-To)\nreturn $input.all();"
+      }
+    },
+    {
+      "id": "insert_meeting",
+      "name": "Insert meetings row",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [1340, 380],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO meetings (lead_id, conversation_id, proposed_slots, status)\nVALUES ($1, $2, $3::jsonb, 'awaiting_approval')\nRETURNING id;"
+      }
+    },
+    {
+      "id": "telegram_ping",
+      "name": "Telegram: Pending Approval",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [1560, 380],
+      "parameters": {
+        "operation": "sendMessage",
+        "chatId": "={{ $env.TELEGRAM_OWNER_CHAT_ID }}",
+        "text": "📅 Booking draft ready for {{ $json.company_name }}. Run /approve_meeting {{ $json.id }} to send."
+      }
+    }
+  ],
+  "connections": {
+    "Schedule (every 2 min)": { "main": [[{ "node": "Find Interested Replies Without Meetings", "type": "main", "index": 0 }]] },
+    "Find Interested Replies Without Meetings": { "main": [[{ "node": "Detect Timezone (TODO)", "type": "main", "index": 0 }]] },
+    "Detect Timezone (TODO)": { "main": [[{ "node": "Google Calendar — Get Free Slots", "type": "main", "index": 0 }]] },
+    "Google Calendar — Get Free Slots": { "main": [[{ "node": "Draft Reply with 3 Slots (TODO)", "type": "main", "index": 0 }]] },
+    "Draft Reply with 3 Slots (TODO)": { "main": [[{ "node": "Insert meetings row", "type": "main", "index": 0 }]] },
+    "Insert meetings row": { "main": [[{ "node": "Telegram: Pending Approval", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {},
+  "staticData": null,
+  "meta": { "templateCreatedBy": "AI Acquisition Engine" }
+}

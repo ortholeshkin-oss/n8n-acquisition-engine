@@ -1,0 +1,121 @@
+{
+  "name": "AE-07 Telegram Command Center",
+  "nodes": [
+    {
+      "id": "note",
+      "name": "STUB — most complex workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [200, 60],
+      "parameters": {
+        "content": "## STUB — Workflow 7 (v0.2 milestone)\n\nThe operator's control panel. Telegram bot with commands:\n/leads /replies /approve /pause /resume /stats /prefs + voice\n\n**Spec:** ARCHITECTURE.md → Workflow 7\n**Base:** template `DeepSeek_AI_Agent_+_Telegram_+_Долговременная_память.json` from your library has the long-term memory pattern.\n\nKey safety: filter chat IDs (only owner can run commands).",
+        "height": 280,
+        "width": 540
+      }
+    },
+    {
+      "id": "trigger",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 380],
+      "parameters": {
+        "updates": ["message"],
+        "additionalFields": {}
+      }
+    },
+    {
+      "id": "auth",
+      "name": "Check Allowed Chat ID",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [460, 380],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.message.chat.id }}",
+              "rightValue": "={{ $env.TELEGRAM_OWNER_CHAT_ID }}",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ]
+        }
+      },
+      "notes": "Drops messages from non-owner chat IDs. Set TELEGRAM_OWNER_CHAT_ID env var."
+    },
+    {
+      "id": "router",
+      "name": "Route by Command",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [680, 380],
+      "parameters": {
+        "rules": {
+          "values": [
+            { "conditions": { "combinator": "and", "conditions": [{ "leftValue": "={{ $json.message.text }}", "rightValue": "/leads", "operator": { "type": "string", "operation": "startsWith" } }] } },
+            { "conditions": { "combinator": "and", "conditions": [{ "leftValue": "={{ $json.message.text }}", "rightValue": "/replies", "operator": { "type": "string", "operation": "startsWith" } }] } },
+            { "conditions": { "combinator": "and", "conditions": [{ "leftValue": "={{ $json.message.text }}", "rightValue": "/approve", "operator": { "type": "string", "operation": "startsWith" } }] } },
+            { "conditions": { "combinator": "and", "conditions": [{ "leftValue": "={{ $json.message.text }}", "rightValue": "/pause", "operator": { "type": "string", "operation": "startsWith" } }] } },
+            { "conditions": { "combinator": "and", "conditions": [{ "leftValue": "={{ $json.message.text }}", "rightValue": "/stats", "operator": { "type": "string", "operation": "startsWith" } }] } }
+          ]
+        }
+      },
+      "notes": "TODO: add /resume, /prefs, /approve_meeting, voice handling."
+    },
+    {
+      "id": "stats",
+      "name": "/stats — Funnel Snapshot",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [900, 580],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM v_funnel_snapshot;"
+      }
+    },
+    {
+      "id": "leads_query",
+      "name": "/leads — Top Hot Leads",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [900, 200],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM v_hot_leads;"
+      }
+    },
+    {
+      "id": "reply",
+      "name": "Reply to Telegram (TODO format)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [1120, 380],
+      "parameters": {
+        "operation": "sendMessage",
+        "chatId": "={{ $('Telegram Trigger').first().json.message.chat.id }}",
+        "text": "TODO: format response based on command",
+        "additionalFields": { "parse_mode": "Markdown" }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": { "main": [[{ "node": "Check Allowed Chat ID", "type": "main", "index": 0 }]] },
+    "Check Allowed Chat ID": { "main": [[{ "node": "Route by Command", "type": "main", "index": 0 }]] },
+    "Route by Command": {
+      "main": [
+        [{ "node": "/leads — Top Hot Leads", "type": "main", "index": 0 }],
+        [{ "node": "Reply to Telegram (TODO format)", "type": "main", "index": 0 }],
+        [{ "node": "Reply to Telegram (TODO format)", "type": "main", "index": 0 }],
+        [{ "node": "Reply to Telegram (TODO format)", "type": "main", "index": 0 }],
+        [{ "node": "/stats — Funnel Snapshot", "type": "main", "index": 0 }]
+      ]
+    },
+    "/leads — Top Hot Leads": { "main": [[{ "node": "Reply to Telegram (TODO format)", "type": "main", "index": 0 }]] },
+    "/stats — Funnel Snapshot": { "main": [[{ "node": "Reply to Telegram (TODO format)", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {},
+  "staticData": null,
+  "meta": { "templateCreatedBy": "AI Acquisition Engine" }
+}

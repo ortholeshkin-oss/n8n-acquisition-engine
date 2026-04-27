@@ -1,0 +1,113 @@
+{
+  "name": "AE-02 Lead Enrichment",
+  "nodes": [
+    {
+      "id": "note",
+      "name": "STUB — see ARCHITECTURE.md",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [200, 60],
+      "parameters": {
+        "content": "## STUB workflow (v0.2 milestone)\n\nThis is the structural skeleton for **Workflow 2 — Lead Enrichment**.\n\nFor the full implementation, copy the core logic from the Lead Enrichment Pipeline demo (https://github.com/ortholeshkin-oss/n8n-lead-enrichment-pipeline) and add the Postgres claim/update pattern below.\n\nSee ARCHITECTURE.md → Workflow 2 for the complete spec.",
+        "height": 200,
+        "width": 540
+      }
+    },
+    {
+      "id": "trigger",
+      "name": "Schedule (every 5 min)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 320],
+      "parameters": {
+        "rule": {
+          "interval": [
+            { "field": "minutes", "minutesInterval": 5 }
+          ]
+        }
+      }
+    },
+    {
+      "id": "claim",
+      "name": "Claim Discovered Leads",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [460, 320],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE leads\nSET status = 'enriching', last_touched_at = NOW()\nWHERE id IN (\n  SELECT id FROM leads\n  WHERE status = 'discovered'\n  ORDER BY discovered_at ASC\n  LIMIT 10\n  FOR UPDATE SKIP LOCKED\n)\nRETURNING id, company_url;"
+      },
+      "notes": "Atomically claims up to 10 leads with FOR UPDATE SKIP LOCKED so parallel runs don't double-process."
+    },
+    {
+      "id": "fetch_homepage",
+      "name": "Fetch Homepage",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [680, 320],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.company_url }}",
+        "options": {
+          "timeout": 12000,
+          "redirect": { "redirect": { "followRedirects": true } }
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "id": "deepseek_enrich",
+      "name": "DeepSeek Enrichment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [900, 320],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.deepseek.com/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"deepseek-chat\",\n  \"response_format\": {\"type\": \"json_object\"},\n  \"messages\": [\n    {\"role\": \"system\", \"content\": \"You extract structured B2B data. Output JSON with: company_name, one_liner, industry, employee_size_range, funding_stage, main_product, buyer_persona, fit_score_b2b_saas (1-10), recommended_pitch_angle, key_signals (array of 3 strings), contact_emails (array).\"},\n    {\"role\": \"user\", \"content\": \"Analyze this company website HTML:\\n\\n{{ $json.data.substring(0, 8000) }}\"}\n  ]\n}",
+        "options": {}
+      },
+      "notes": "TODO: tune the prompt rubric for your specific ICP. See docs/customization.md → 'Tuning the ICP fit score'."
+    },
+    {
+      "id": "update_lead",
+      "name": "Update Lead → enriched",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [1120, 320],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE leads SET\n  company_name = $2,\n  one_liner = $3,\n  industry = $4,\n  employee_size = $5,\n  funding_stage = $6,\n  buyer_persona = $7,\n  fit_score = $8,\n  pitch_angle = $9,\n  contact_emails = $10::jsonb,\n  status = 'enriched',\n  enriched_at = NOW()\nWHERE id = $1;"
+      },
+      "notes": "TODO: parse the DeepSeek JSON response and pass each field as a parameter. Use a Code node before this to extract."
+    }
+  ],
+  "connections": {
+    "Schedule (every 5 min)": {
+      "main": [[{ "node": "Claim Discovered Leads", "type": "main", "index": 0 }]]
+    },
+    "Claim Discovered Leads": {
+      "main": [[{ "node": "Fetch Homepage", "type": "main", "index": 0 }]]
+    },
+    "Fetch Homepage": {
+      "main": [[{ "node": "DeepSeek Enrichment", "type": "main", "index": 0 }]]
+    },
+    "DeepSeek Enrichment": {
+      "main": [[{ "node": "Update Lead → enriched", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all"
+  },
+  "pinData": {},
+  "staticData": null,
+  "meta": { "templateCreatedBy": "AI Acquisition Engine" }
+}

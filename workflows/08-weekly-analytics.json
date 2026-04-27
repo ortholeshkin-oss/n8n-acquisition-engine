@@ -1,0 +1,101 @@
+{
+  "name": "AE-08 Weekly Analytics Report",
+  "nodes": [
+    {
+      "id": "note",
+      "name": "STUB",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [200, 60],
+      "parameters": {
+        "content": "## STUB — Workflow 8 (v0.2 milestone)\n\nFriday 17:00 cron: aggregates the week, DeepSeek generates exec summary, emails PDF + posts to Slack.\n\n**Spec:** ARCHITECTURE.md → Workflow 8\n\nOutputs to: Slack #sales-ops + email + analytics_snapshots table.",
+        "height": 240,
+        "width": 540
+      }
+    },
+    {
+      "id": "trigger",
+      "name": "Schedule (Friday 17:00)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 380],
+      "parameters": {
+        "rule": { "interval": [{ "field": "cronExpression", "expression": "0 17 * * 5" }] }
+      }
+    },
+    {
+      "id": "aggregate",
+      "name": "Aggregate Past 7 Days",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [460, 380],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  COUNT(*) FILTER (WHERE l.discovered_at > NOW() - INTERVAL '7 days') AS leads_discovered,\n  COUNT(*) FILTER (WHERE l.enriched_at > NOW() - INTERVAL '7 days') AS leads_enriched,\n  COUNT(s.id) FILTER (WHERE s.generated_at > NOW() - INTERVAL '7 days') AS sequences_drafted,\n  COUNT(o.id) FILTER (WHERE o.sent_at > NOW() - INTERVAL '7 days') AS emails_sent,\n  COUNT(c.id) FILTER (WHERE c.received_at > NOW() - INTERVAL '7 days') AS replies_received,\n  COUNT(c.id) FILTER (WHERE c.classification = 'interested' AND c.received_at > NOW() - INTERVAL '7 days') AS interested_count,\n  COUNT(m.id) FILTER (WHERE m.booked_at > NOW() - INTERVAL '7 days') AS booked_count\nFROM leads l\nLEFT JOIN outreach_sequences s ON s.lead_id = l.id\nLEFT JOIN outreach_log o ON o.lead_id = l.id\nLEFT JOIN conversations c ON c.lead_id = l.id\nLEFT JOIN meetings m ON m.lead_id = l.id;"
+      }
+    },
+    {
+      "id": "top",
+      "name": "Top Industries by Reply Rate",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [680, 380],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT l.industry,\n       COUNT(c.id)::float / NULLIF(COUNT(o.id), 0) AS reply_rate,\n       COUNT(o.id) AS sent_count\nFROM leads l\nLEFT JOIN outreach_log o ON o.lead_id = l.id AND o.sent_at > NOW() - INTERVAL '7 days'\nLEFT JOIN conversations c ON c.lead_id = l.id AND c.received_at > NOW() - INTERVAL '7 days'\nWHERE l.industry IS NOT NULL\nGROUP BY l.industry\nHAVING COUNT(o.id) >= 3\nORDER BY reply_rate DESC NULLS LAST\nLIMIT 5;"
+      }
+    },
+    {
+      "id": "summary",
+      "name": "DeepSeek — Exec Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [900, 380],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.deepseek.com/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"deepseek-chat\",\n  \"messages\": [\n    {\"role\": \"system\", \"content\": \"You are a sales operations analyst. Write a concise weekly summary in 4 paragraphs: (1) what worked, (2) what didn't, (3) top recommendation, (4) one-line outlook.\"},\n    {\"role\": \"user\", \"content\": \"Week metrics: {{ JSON.stringify($('Aggregate Past 7 Days').first().json) }}\\n\\nTop industries: {{ JSON.stringify($('Top Industries by Reply Rate').all()) }}\"}\n  ]\n}"
+      }
+    },
+    {
+      "id": "save",
+      "name": "Save Snapshot",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [1120, 380],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO analytics_snapshots (week_starting, leads_discovered, leads_enriched, sequences_drafted, emails_sent, replies_received, interested_count, booked_count, top_industries, summary_text)\nVALUES (DATE_TRUNC('week', NOW())::DATE, $1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)\nON CONFLICT (week_starting) DO UPDATE SET\n  summary_text = EXCLUDED.summary_text,\n  generated_at = NOW();"
+      }
+    },
+    {
+      "id": "slack",
+      "name": "Post to Slack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [1340, 380],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"text\": \"📊 *Weekly Acquisition Engine report*\\n\\n{{ $('DeepSeek — Exec Summary').first().json.choices[0].message.content }}\"\n}"
+      }
+    }
+  ],
+  "connections": {
+    "Schedule (Friday 17:00)": { "main": [[{ "node": "Aggregate Past 7 Days", "type": "main", "index": 0 }]] },
+    "Aggregate Past 7 Days": { "main": [[{ "node": "Top Industries by Reply Rate", "type": "main", "index": 0 }]] },
+    "Top Industries by Reply Rate": { "main": [[{ "node": "DeepSeek — Exec Summary", "type": "main", "index": 0 }]] },
+    "DeepSeek — Exec Summary": { "main": [[{ "node": "Save Snapshot", "type": "main", "index": 0 }]] },
+    "Save Snapshot": { "main": [[{ "node": "Post to Slack", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {},
+  "staticData": null,
+  "meta": { "templateCreatedBy": "AI Acquisition Engine" }
+}

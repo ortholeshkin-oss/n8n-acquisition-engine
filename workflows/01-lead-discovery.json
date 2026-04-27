@@ -1,0 +1,133 @@
+{
+  "name": "AE-01 Lead Discovery",
+  "nodes": [
+    {
+      "id": "trigger",
+      "name": "Webhook (POST /discover)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [240, 300],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ae-discover",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "notes": "Accepts JSON: {\"urls\": [\"...\"]} OR {\"url\": \"...\"} OR a CSV file upload",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "normalize",
+      "name": "Normalize Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300],
+      "parameters": {
+        "language": "javaScript",
+        "jsCode": "// Accept three input shapes:\n//   1) { urls: [\"https://a.com\", \"b.com\"] }\n//   2) { url: \"https://a.com\" }\n//   3) CSV file upload (binary) — first column is URL\n\nconst body = $input.first().json.body || $input.first().json;\nlet urls = [];\n\nif (Array.isArray(body.urls)) {\n  urls = body.urls;\n} else if (typeof body.url === 'string') {\n  urls = [body.url];\n} else if ($input.first().binary?.file) {\n  // CSV upload — parse first column as URLs\n  const buf = Buffer.from($input.first().binary.file.data, 'base64');\n  const text = buf.toString('utf8');\n  urls = text.split(/\\r?\\n/)\n    .map(line => line.split(',')[0].trim())\n    .filter(Boolean)\n    .filter(u => u !== 'url' && u !== 'URL'); // skip header\n}\n\n// Normalize: lowercase, strip trailing slash, ensure https://, dedupe\nconst normalized = [...new Set(\n  urls\n    .map(u => u.trim().toLowerCase())\n    .filter(Boolean)\n    .map(u => u.startsWith('http') ? u : `https://${u}`)\n    .map(u => u.replace(/\\/$/, ''))\n    .filter(u => /^https?:\\/\\/[^\\s]+\\.[^\\s]+/.test(u))\n)].slice(0, 500); // hard cap at 500 per request\n\nif (normalized.length === 0) {\n  throw new Error('No valid URLs found in input. Expected JSON {urls: [...]} or {url: \"...\"} or CSV upload.');\n}\n\nreturn normalized.map(company_url => ({ json: { company_url } }));"
+      },
+      "notes": "Accepts JSON body with `urls` array, single `url` string, or CSV file upload. Dedupes, lowercases, validates URL shape, caps at 500."
+    },
+    {
+      "id": "insert",
+      "name": "Insert Lead (skip duplicates)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [680, 300],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO leads (company_url, status)\nVALUES ($1, 'discovered')\nON CONFLICT (company_url) DO NOTHING\nRETURNING id, company_url, status;",
+        "options": {
+          "queryReplacement": "={{ $json.company_url }}"
+        }
+      },
+      "notes": "Inserts into leads table. ON CONFLICT skips duplicates. Returns row only if newly inserted.",
+      "onError": "continueRegularOutput",
+      "retryOnFail": true
+    },
+    {
+      "id": "summarize",
+      "name": "Summarize Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300],
+      "parameters": {
+        "language": "javaScript",
+        "jsCode": "// Count how many were actually inserted vs skipped duplicates\nconst inserted = $input.all().filter(item => item.json && item.json.id).length;\nconst submitted = $('Normalize Input').all().length;\nconst skipped = submitted - inserted;\n\nreturn [{\n  json: {\n    submitted,\n    inserted,\n    skipped_duplicates: skipped,\n    message: `Discovery complete: ${inserted} new leads added, ${skipped} duplicates skipped.`,\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "notes": "Aggregates insert result for Slack ping and webhook response."
+    },
+    {
+      "id": "slack",
+      "name": "Slack Ping",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [1120, 200],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"text\": \"📥 *Discovery*: {{ $json.message }}\"\n}",
+        "options": {}
+      },
+      "notes": "Posts a discovery summary to Slack. Set SLACK_WEBHOOK_URL env var or replace with hardcoded URL.",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "respond",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [1120, 400],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $('Summarize Result').first().json }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Webhook (POST /discover)": {
+      "main": [
+        [
+          { "node": "Normalize Input", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Normalize Input": {
+      "main": [
+        [
+          { "node": "Insert Lead (skip duplicates)", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Insert Lead (skip duplicates)": {
+      "main": [
+        [
+          { "node": "Summarize Result", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Summarize Result": {
+      "main": [
+        [
+          { "node": "Slack Ping", "type": "main", "index": 0 },
+          { "node": "Respond to Webhook", "type": "main", "index": 0 }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "staticData": null,
+  "meta": {
+    "templateCreatedBy": "AI Acquisition Engine",
+    "instanceId": "n8n-acquisition-engine"
+  }
+}
